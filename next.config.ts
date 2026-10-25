@@ -24,6 +24,13 @@ const nextConfig: NextConfig = {
             key: 'Cross-Origin-Opener-Policy',
             value: 'same-origin-allow-popups',
           },
+          // Keep the whole site out of search engines (pre-launch). Applies to
+          // every response, including non-HTML. Google honours X-Robots-Tag the
+          // same as the <meta robots> tag but it also covers assets/API routes.
+          {
+            key: 'X-Robots-Tag',
+            value: 'noindex, nofollow',
+          },
         ],
       },
     ];

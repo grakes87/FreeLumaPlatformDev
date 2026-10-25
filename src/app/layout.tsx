@@ -13,6 +13,12 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: "Free Luma",
   description: "Daily inspiration and faith-based community",
+  // Pre-launch: keep the app out of search engine indexes. Emits
+  // <meta name="robots" content="noindex, nofollow"> on every page.
+  robots: {
+    index: false,
+    follow: false,
+  },
   icons: {
     icon: "/LumaLogo.png",
     apple: "/LumaLogo.png",
