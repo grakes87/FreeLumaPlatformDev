@@ -32,36 +32,19 @@ const SETTINGS_GROUPS: SettingGroup[] = [
     ],
   },
   {
-    title: 'ElevenLabs',
+    title: 'OpenAI — English Voices',
     fields: [
       {
-        key: 'elevenlabs_api_key',
-        label: 'API Key',
-        type: 'password',
-        placeholder: 'sk_...',
-      },
-    ],
-  },
-  {
-    title: 'ElevenLabs — English Voices (rotate)',
-    fields: [
-      {
-        key: 'elevenlabs_voice_1',
-        label: 'Voice 1 ID',
+        key: 'openai_tts_voice_bible',
+        label: 'Bible chapter voice',
         type: 'text',
-        placeholder: 'PoPHDFYHijTq7YiSCwE3',
+        placeholder: 'onyx',
       },
       {
-        key: 'elevenlabs_voice_2',
-        label: 'Voice 2 ID',
+        key: 'openai_tts_voice_meditation',
+        label: 'Meditation voice',
         type: 'text',
-        placeholder: 'pjcYQlDFKMbcOUp6F5GD',
-      },
-      {
-        key: 'elevenlabs_voice_3',
-        label: 'Voice 3 ID',
-        type: 'text',
-        placeholder: '',
+        placeholder: 'sage',
       },
     ],
   },

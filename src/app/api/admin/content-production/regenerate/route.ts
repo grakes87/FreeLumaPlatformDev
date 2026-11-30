@@ -288,15 +288,8 @@ export const POST = withAdmin(async (req: NextRequest, _context: AuthContext) =>
         language.startsWith('en') ||
         translation_code === 'EN';
 
-      const elevenLabsKey = await PlatformSetting.get('elevenlabs_api_key');
+      const openAiConfigured = Boolean(process.env.OPENAI_API_KEY);
       const murfKey = await PlatformSetting.get('murf_api_key');
-
-      // Build ElevenLabs English voice pool
-      const englishVoices: string[] = [];
-      for (let i = 1; i <= 3; i++) {
-        const vid = await PlatformSetting.get(`elevenlabs_voice_${i}`);
-        if (vid) englishVoices.push(vid);
-      }
 
       // Build Murf Spanish voice pool
       const spanishVoices: { voiceId: string; style: string }[] = [];
@@ -306,14 +299,13 @@ export const POST = withAdmin(async (req: NextRequest, _context: AuthContext) =>
         if (vid) spanishVoices.push({ voiceId: vid, style: sty || '' });
       }
 
-      const { generateTtsElevenLabs } = await import(
-        '@/lib/content-pipeline/tts-elevenlabs'
+      const { generateTtsOpenAI, DEFAULT_BIBLE_VOICE, BIBLE_INSTRUCTIONS } = await import(
+        '@/lib/content-pipeline/tts-openai'
       );
       const { generateTtsMurf } = await import(
         '@/lib/content-pipeline/tts-murf'
       );
       const {
-        characterAlignmentToWords,
         murfDurationsToWords,
         generateSrt,
       } = await import('@/lib/content-pipeline/srt-generator');
@@ -330,13 +322,17 @@ export const POST = withAdmin(async (req: NextRequest, _context: AuthContext) =>
       let audioBuffer: Buffer;
       let srtContent: string;
 
-      if (isEnglish && elevenLabsKey && englishVoices.length > 0) {
-        // ElevenLabs for English — random voice from pool
-        const voice = englishVoices[Math.floor(Math.random() * englishVoices.length)];
-        const elResult = await generateTtsElevenLabs(ttsText, voice, elevenLabsKey);
-        audioBuffer = elResult.audioBuffer;
-        const words = characterAlignmentToWords(elResult.alignment);
-        srtContent = generateSrt(words);
+      if (isEnglish && openAiConfigured) {
+        // OpenAI TTS for English; Whisper recovers word timings for the SRT
+        const voice =
+          (await PlatformSetting.get('openai_tts_voice_bible')) || DEFAULT_BIBLE_VOICE;
+        const result = await generateTtsOpenAI(ttsText, {
+          voice,
+          instructions: BIBLE_INSTRUCTIONS,
+          withTimings: true,
+        });
+        audioBuffer = result.audioBuffer;
+        srtContent = generateSrt(result.words);
       } else if (!isEnglish && murfKey && spanishVoices.length > 0) {
         // Murf Spanish — random voice from pool
         const voice = spanishVoices[Math.floor(Math.random() * spanishVoices.length)];
@@ -409,18 +405,8 @@ export const POST = withAdmin(async (req: NextRequest, _context: AuthContext) =>
         );
       }
 
-      const elevenLabsKey = await PlatformSetting.get('elevenlabs_api_key');
-
-      // Build ElevenLabs English voice pool
-      const medVoices: string[] = [];
-      for (let i = 1; i <= 3; i++) {
-        const vid = await PlatformSetting.get(`elevenlabs_voice_${i}`);
-        if (vid) medVoices.push(vid);
-      }
-
-      const { generateTtsElevenLabs } = await import(
-        '@/lib/content-pipeline/tts-elevenlabs'
-      );
+      const { generateTtsOpenAI, DEFAULT_MEDITATION_VOICE, MEDITATION_INSTRUCTIONS } =
+        await import('@/lib/content-pipeline/tts-openai');
       const { isB2Configured } = await import('@/lib/storage/b2');
       const { getUploadUrl, getPublicUrl } = await import(
         '@/lib/storage/presign'
@@ -431,20 +417,23 @@ export const POST = withAdmin(async (req: NextRequest, _context: AuthContext) =>
         return errorResponse('B2 storage is not configured', 500);
       }
 
-      if (!elevenLabsKey || medVoices.length === 0) {
-        await logEntry.update({ status: 'failed', error_message: 'No ElevenLabs TTS provider configured', duration_ms: Date.now() - startTime });
-        return errorResponse('No ElevenLabs TTS provider configured for meditation audio', 500);
+      if (!process.env.OPENAI_API_KEY) {
+        await logEntry.update({ status: 'failed', error_message: 'OPENAI_API_KEY not set', duration_ms: Date.now() - startTime });
+        return errorResponse('OPENAI_API_KEY not set — cannot generate meditation audio', 500);
       }
 
-      // Use a random voice from the pool
-      const voice = medVoices[Math.floor(Math.random() * medVoices.length)];
-      const elResult = await generateTtsElevenLabs(meditationText, voice, elevenLabsKey);
+      const voice =
+        (await PlatformSetting.get('openai_tts_voice_meditation')) || DEFAULT_MEDITATION_VOICE;
+      const ttsResult = await generateTtsOpenAI(meditationText, {
+        voice,
+        instructions: MEDITATION_INSTRUCTIONS,
+      });
 
       // Mix with background music
       const { mixWithBackgroundMusic } = await import(
         '@/lib/content-pipeline/audio-mixer'
       );
-      const mixedAudio = await mixWithBackgroundMusic(elResult.audioBuffer);
+      const mixedAudio = await mixWithBackgroundMusic(ttsResult.audioBuffer);
 
       // Upload mixed audio to B2
       const audioKey = `daily-content-audio/${content.post_date}/meditation.mp3`;

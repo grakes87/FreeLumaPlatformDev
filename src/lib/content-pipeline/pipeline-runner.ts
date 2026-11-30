@@ -24,11 +24,16 @@ import {
   generateMeditationScript,
   generateBackgroundPrompt,
 } from './text-generation';
-import { generateTtsElevenLabs } from './tts-elevenlabs';
+import {
+  generateTtsOpenAI,
+  DEFAULT_BIBLE_VOICE,
+  DEFAULT_MEDITATION_VOICE,
+  BIBLE_INSTRUCTIONS,
+  MEDITATION_INSTRUCTIONS,
+} from './tts-openai';
 import { generateTtsMurf } from './tts-murf';
 import {
   generateSrt,
-  characterAlignmentToWords,
   murfDurationsToWords,
 } from './srt-generator';
 import { fetchPassage } from '@/lib/bible-api/index';
@@ -416,20 +421,13 @@ export async function generateDayContent(
       isB2Configured
     ) {
       try {
-        const elevenLabsKey = await PlatformSetting.get('elevenlabs_api_key');
-        const medVoices: string[] = [];
-        for (let i = 1; i <= 3; i++) {
-          const vid = await PlatformSetting.get(`elevenlabs_voice_${i}`);
-          if (vid) medVoices.push(vid);
-        }
-
-        if (elevenLabsKey && medVoices.length > 0) {
-          const voice = medVoices[Math.floor(Math.random() * medVoices.length)];
-          const elResult = await generateTtsElevenLabs(
-            content.meditation_script,
+        if (process.env.OPENAI_API_KEY) {
+          const voice =
+            (await PlatformSetting.get('openai_tts_voice_meditation')) || DEFAULT_MEDITATION_VOICE;
+          const ttsResult = await generateTtsOpenAI(content.meditation_script, {
             voice,
-            elevenLabsKey
-          );
+            instructions: MEDITATION_INSTRUCTIONS,
+          });
 
           onProgress({
             type: 'progress',
@@ -439,7 +437,7 @@ export async function generateDayContent(
 
           // Mix with background music
           const { mixWithBackgroundMusic } = await import('./audio-mixer');
-          const mixedAudio = await mixWithBackgroundMusic(elResult.audioBuffer);
+          const mixedAudio = await mixWithBackgroundMusic(ttsResult.audioBuffer);
 
           // Upload to B2
           const audioKey = `daily-content-audio/${date}/meditation.mp3`;
@@ -457,7 +455,7 @@ export async function generateDayContent(
           onProgress({
             type: 'progress',
             step: 'meditation_audio_skip',
-            message: 'No ElevenLabs TTS configured — skipping meditation audio',
+            message: 'OPENAI_API_KEY not set — skipping meditation audio',
           });
         }
       } catch (medError) {
@@ -476,16 +474,12 @@ export async function generateDayContent(
     // Step 4: TTS audio + SRT subtitles
     // -----------------------------------------------------------------------
     if (isB2Configured) {
-      const elevenLabsApiKey = await PlatformSetting.get('elevenlabs_api_key');
+      const openAiConfigured = Boolean(process.env.OPENAI_API_KEY);
       const murfApiKey = await PlatformSetting.get('murf_api_key');
 
-      // ElevenLabs English voices (rotate)
-      const englishVoices: string[] = [];
-      for (let i = 1; i <= 3; i++) {
-        const vid = await PlatformSetting.get(`elevenlabs_voice_${i}`);
-        if (vid) englishVoices.push(vid);
-      }
-      let englishVoiceIndex = 0;
+      // OpenAI English narrator voice
+      const englishVoice =
+        (await PlatformSetting.get('openai_tts_voice_bible')) || DEFAULT_BIBLE_VOICE;
 
       // Murf Spanish voices (rotate)
       const spanishVoices: { voiceId: string; style: string }[] = [];
@@ -524,14 +518,15 @@ export async function generateDayContent(
           let audioBuffer: Buffer;
           let srtContent: string;
 
-          if (isEnglish && elevenLabsApiKey && englishVoices.length > 0) {
-            // ElevenLabs for English — rotate through voice pool
-            const voice = englishVoices[englishVoiceIndex % englishVoices.length];
-            englishVoiceIndex++;
-            const elResult = await generateTtsElevenLabs(ttsText, voice, elevenLabsApiKey);
-            audioBuffer = elResult.audioBuffer;
-            const wordTimings = characterAlignmentToWords(elResult.alignment);
-            srtContent = generateSrt(wordTimings);
+          if (isEnglish && openAiConfigured) {
+            // OpenAI TTS for English; Whisper recovers word timings for the SRT
+            const ttsResult = await generateTtsOpenAI(ttsText, {
+              voice: englishVoice,
+              instructions: BIBLE_INSTRUCTIONS,
+              withTimings: true,
+            });
+            audioBuffer = ttsResult.audioBuffer;
+            srtContent = generateSrt(ttsResult.words);
           } else if (!isEnglish && murfApiKey && spanishVoices.length > 0) {
             // Murf Spanish — rotate through voices
             const voice = spanishVoices[spanishVoiceIndex % spanishVoices.length];
