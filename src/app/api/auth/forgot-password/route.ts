@@ -9,9 +9,12 @@ const forgotPasswordSchema = z.object({
   email: z.string().email('Invalid email address'),
 });
 
-// Generic message to avoid revealing whether email exists
-const GENERIC_MESSAGE =
-  'If an account exists with that email, a reset link has been sent.';
+const SENT_MESSAGE = 'A reset link has been sent to your email.';
+
+// Shown when no account matches — a silent "if an account exists" message left
+// most reset requesters waiting for an email that was never sent.
+const NOT_FOUND_MESSAGE =
+  "We couldn't find an account with that email. Please check the spelling, or try the email address you used when you signed up.";
 
 function getResetSecret(): Uint8Array {
   const jwtSecret = process.env.JWT_SECRET;
@@ -52,27 +55,28 @@ export async function POST(req: NextRequest) {
 
     console.log(`[Forgot Password] Lookup for ${normalizedEmail}: ${user ? `found user ${user.id}` : 'not found'}`);
 
-    if (user) {
-      // Generate a signed JWT for password reset (no expiry)
-      const resetToken = await new SignJWT({
-        id: user.id,
-        email: user.email,
-        purpose: 'password_reset',
-      })
-        .setProtectedHeader({ alg: 'HS256' })
-        .setIssuedAt()
-        .sign(getResetSecret());
-
-      try {
-        await sendPasswordResetEmail(user.email, resetToken);
-        console.log(`[Forgot Password] Reset email sent to ${user.email}`);
-      } catch (emailErr) {
-        console.error(`[Forgot Password] Failed to send reset email to ${user.email}:`, emailErr);
-      }
+    if (!user) {
+      return errorResponse(NOT_FOUND_MESSAGE, 404);
     }
 
-    // Always return 200 to avoid revealing whether email exists
-    return successResponse({ message: GENERIC_MESSAGE });
+    // Generate a signed JWT for password reset (no expiry)
+    const resetToken = await new SignJWT({
+      id: user.id,
+      email: user.email,
+      purpose: 'password_reset',
+    })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuedAt()
+      .sign(getResetSecret());
+
+    try {
+      await sendPasswordResetEmail(user.email, resetToken);
+      console.log(`[Forgot Password] Reset email sent to ${user.email}`);
+    } catch (emailErr) {
+      console.error(`[Forgot Password] Failed to send reset email to ${user.email}:`, emailErr);
+    }
+
+    return successResponse({ message: SENT_MESSAGE });
   } catch (error) {
     console.error('[Forgot Password] Route error:', error);
     return serverError(error, 'Failed to process password reset request');

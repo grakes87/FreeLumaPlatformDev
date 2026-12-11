@@ -16,7 +16,7 @@ const forgotPasswordSchema = z.object({
 type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
 
 export default function ForgotPasswordPage() {
-  const [submitted, setSubmitted] = useState(false);
+  const [submittedEmail, setSubmittedEmail] = useState('');
   const [serverError, setServerError] = useState('');
 
   const {
@@ -44,13 +44,13 @@ export default function ForgotPasswordPage() {
         return;
       }
 
-      setSubmitted(true);
+      setSubmittedEmail(data.email);
     } catch {
       setServerError('Something went wrong. Please try again.');
     }
   };
 
-  if (submitted) {
+  if (submittedEmail) {
     return (
       <Card padding="lg">
         <div className="text-center space-y-4">
@@ -69,8 +69,9 @@ export default function ForgotPasswordPage() {
             Check your email
           </h2>
           <p className="text-sm text-text-muted dark:text-text-muted-dark">
-            If an account exists with that email, we&apos;ve sent a password reset link.
-            Check your inbox and spam folder.
+            We&apos;ve sent a password reset link to{' '}
+            <span className="font-medium text-text dark:text-text-dark">{submittedEmail}</span>.
+            It comes from orders@freeluma.com. Check your inbox and spam folder.
           </p>
           <Link
             href="/login"
