@@ -11,7 +11,7 @@
 
 import Anthropic from '@anthropic-ai/sdk';
 
-const MODEL = 'claude-sonnet-4-20250514';
+const MODEL = 'claude-sonnet-4-6';
 const MAX_TOKENS = 1024;
 
 /**
@@ -144,12 +144,22 @@ Requirements:
   return extractText(response);
 }
 
+/** Hard ceiling for camera scripts: 75 words is ~30 seconds read aloud. */
+const CAMERA_SCRIPT_MAX_WORDS = 75;
+
+const countWords = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
+
+/** Drop a leading "Here's the script:" line the model sometimes adds. */
+const stripPreamble = (text: string) =>
+  text.replace(/^\s*(here'?s|here is)\b[^\n]*script[^\n]*:\s*\n+/i, '').trim();
+
 /**
- * Generate a ~45-second camera/talking-head script.
+ * Generate a camera/talking-head script of 30 seconds or less.
  *
  * For 'bible' mode: provides context and insight on the verse.
  * For 'positivity' mode: expands on the motivational quote.
- * Target: ~110-120 words (approximately 45 seconds when read aloud).
+ * Target: 60-70 words, never more than CAMERA_SCRIPT_MAX_WORDS. A script that
+ * comes back over the ceiling gets one follow-up asking for a tighter version.
  */
 export async function generateCameraScript(
   mode: 'bible' | 'positivity',
@@ -171,13 +181,7 @@ export async function generateCameraScript(
       ? 'Provide deeper context on this verse -- historical background, what it meant to the original audience, and why it matters today.'
       : 'Expand on this quote -- unpack its meaning, share a relatable scenario, and leave the viewer with an actionable takeaway.';
 
-  const response = await client.messages.create({
-    model: MODEL,
-    max_tokens: MAX_TOKENS,
-    messages: [
-      {
-        role: 'user',
-        content: `Write a spoken camera script (~45 seconds, approximately 110-120 words).
+  const prompt = `Write a spoken camera script of 30 seconds or less (60-70 words).
 
 Content: ${contextBlock}
 
@@ -189,13 +193,33 @@ Requirements:
 - No stage directions, no "[pause]" markers, no formatting
 - Start with a hook that grabs attention (question, surprising fact, or bold statement)
 - End with a memorable closing thought
-- Approximately 110-120 words (45 seconds read aloud)
-- Return ONLY the script text, nothing else`,
+- 60-70 words, and NEVER more than ${CAMERA_SCRIPT_MAX_WORDS} words (30 seconds read aloud)
+- Return ONLY the script text, nothing else`;
+
+  const response = await client.messages.create({
+    model: MODEL,
+    max_tokens: MAX_TOKENS,
+    messages: [{ role: 'user', content: prompt }],
+  });
+
+  const script = stripPreamble(extractText(response));
+  if (countWords(script) <= CAMERA_SCRIPT_MAX_WORDS) return script;
+
+  // Over the 30-second ceiling: ask once for a tighter version.
+  const retry = await client.messages.create({
+    model: MODEL,
+    max_tokens: MAX_TOKENS,
+    messages: [
+      { role: 'user', content: prompt },
+      { role: 'assistant', content: script },
+      {
+        role: 'user',
+        content: `That is ${countWords(script)} words, which runs past 30 seconds. Rewrite it in 60-70 words, keeping the hook and the closing thought. Return ONLY the script text.`,
       },
     ],
   });
 
-  return extractText(response);
+  return stripPreamble(extractText(retry));
 }
 
 /**
