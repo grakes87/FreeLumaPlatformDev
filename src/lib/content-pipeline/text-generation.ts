@@ -144,8 +144,13 @@ Requirements:
   return extractText(response);
 }
 
-/** Hard ceiling for camera scripts: 75 words is ~30 seconds read aloud. */
-const CAMERA_SCRIPT_MAX_WORDS = 75;
+/**
+ * Camera script length window. At ~2.5 spoken words per second, 76 words is
+ * ~30.4s and 82 words is ~32.8s: at least 30 seconds, at most a couple over.
+ */
+const CAMERA_SCRIPT_MIN_WORDS = 76;
+const CAMERA_SCRIPT_MAX_WORDS = 82;
+const CAMERA_SCRIPT_ATTEMPTS = 3;
 
 const countWords = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
 
@@ -154,12 +159,13 @@ const stripPreamble = (text: string) =>
   text.replace(/^\s*(here'?s|here is)\b[^\n]*script[^\n]*:\s*\n+/i, '').trim();
 
 /**
- * Generate a camera/talking-head script of 30 seconds or less.
+ * Generate a camera/talking-head script of 30-32 seconds.
  *
  * For 'bible' mode: provides context and insight on the verse.
  * For 'positivity' mode: expands on the motivational quote.
- * Target: 60-70 words, never more than CAMERA_SCRIPT_MAX_WORDS. A script that
- * comes back over the ceiling gets one follow-up asking for a tighter version.
+ * Length must land in CAMERA_SCRIPT_MIN_WORDS..CAMERA_SCRIPT_MAX_WORDS; a
+ * script outside that window is sent back for a rewrite (up to
+ * CAMERA_SCRIPT_ATTEMPTS tries), and the closest one wins if none fit.
  */
 export async function generateCameraScript(
   mode: 'bible' | 'positivity',
@@ -181,7 +187,7 @@ export async function generateCameraScript(
       ? 'Provide deeper context on this verse -- historical background, what it meant to the original audience, and why it matters today.'
       : 'Expand on this quote -- unpack its meaning, share a relatable scenario, and leave the viewer with an actionable takeaway.';
 
-  const prompt = `Write a spoken camera script of 30 seconds or less (60-70 words).
+  const prompt = `Write a spoken camera script that runs 30-32 seconds read aloud (${CAMERA_SCRIPT_MIN_WORDS}-${CAMERA_SCRIPT_MAX_WORDS} words).
 
 Content: ${contextBlock}
 
@@ -193,33 +199,38 @@ Requirements:
 - No stage directions, no "[pause]" markers, no formatting
 - Start with a hook that grabs attention (question, surprising fact, or bold statement)
 - End with a memorable closing thought
-- 60-70 words, and NEVER more than ${CAMERA_SCRIPT_MAX_WORDS} words (30 seconds read aloud)
+- Between ${CAMERA_SCRIPT_MIN_WORDS} and ${CAMERA_SCRIPT_MAX_WORDS} words -- never fewer than ${CAMERA_SCRIPT_MIN_WORDS} (it must run at least 30 seconds)
 - Return ONLY the script text, nothing else`;
 
-  const response = await client.messages.create({
-    model: MODEL,
-    max_tokens: MAX_TOKENS,
-    messages: [{ role: 'user', content: prompt }],
-  });
+  const messages: Anthropic.MessageParam[] = [{ role: 'user', content: prompt }];
+  const distance = (n: number) =>
+    n < CAMERA_SCRIPT_MIN_WORDS ? CAMERA_SCRIPT_MIN_WORDS - n
+    : n > CAMERA_SCRIPT_MAX_WORDS ? n - CAMERA_SCRIPT_MAX_WORDS
+    : 0;
+  let best = '';
 
-  const script = stripPreamble(extractText(response));
-  if (countWords(script) <= CAMERA_SCRIPT_MAX_WORDS) return script;
+  for (let attempt = 1; attempt <= CAMERA_SCRIPT_ATTEMPTS; attempt++) {
+    const response = await client.messages.create({
+      model: MODEL,
+      max_tokens: MAX_TOKENS,
+      messages,
+    });
+    const script = stripPreamble(extractText(response));
+    const words = countWords(script);
+    if (!best || distance(words) < distance(countWords(best))) best = script;
+    if (distance(words) === 0) return script;
 
-  // Over the 30-second ceiling: ask once for a tighter version.
-  const retry = await client.messages.create({
-    model: MODEL,
-    max_tokens: MAX_TOKENS,
-    messages: [
-      { role: 'user', content: prompt },
+    const direction = words < CAMERA_SCRIPT_MIN_WORDS ? 'short of 30 seconds' : 'past 32 seconds';
+    messages.push(
       { role: 'assistant', content: script },
       {
         role: 'user',
-        content: `That is ${countWords(script)} words, which runs past 30 seconds. Rewrite it in 60-70 words, keeping the hook and the closing thought. Return ONLY the script text.`,
-      },
-    ],
-  });
+        content: `That is ${words} words, which runs ${direction}. Rewrite it in ${CAMERA_SCRIPT_MIN_WORDS}-${CAMERA_SCRIPT_MAX_WORDS} words, keeping the hook and the closing thought. Return ONLY the script text.`,
+      }
+    );
+  }
 
-  return stripPreamble(extractText(retry));
+  return best;
 }
 
 /**
